@@ -73,5 +73,5 @@ sudo docker run --rm -v capturax_data:/data -v "$PWD":/backup alpine tar xzf /ba
 - A sala é derivada de um segredo do app (`sha256`), então quem só tem o link não consegue se
   passar por quem transmite.
 - **CGNAT e redes restritivas:** sem TURN, a conexão pode não fechar. Preencha `TURN_*` no `.env`,
-  libere a porta 3478 (UDP e TCP) e suba com `--profile turn`. O vídeo passa pela VPS só para quem
+  libere as portas 3478 (UDP e TCP) e 49160-49359 (UDP) e suba com `--profile turn`. O vídeo passa pela VPS só para quem
   não consegue conectar direto (uns 4,5 GB por hora cada, a 10 Mbps).

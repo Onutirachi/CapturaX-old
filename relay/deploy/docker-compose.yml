@@ -50,8 +50,8 @@ services:
     mem_limit: 32m
 
   # Retransmite o vídeo quando a conexão direta falha, ex.: CGNAT (opcional: --profile turn).
-  # Só a porta 3478 (UDP e TCP) precisa estar liberada: as 49160-49359 falam primeiro com quem
-  # transmite, então o firewall já deixa a resposta entrar.
+  # Portas a liberar: 3478 (UDP e TCP) e 49160-49359 (UDP). Sem a faixa, quem transmite atrás de
+  # um NAT simétrico não consegue responder ao TURN.
   turn:
     image: coturn/coturn:latest
     profiles: [turn]
