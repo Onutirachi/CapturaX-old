@@ -1,5 +1,18 @@
 // Player de baixa latência: lê a resposta contínua de `live.mp4` (fMP4 em pedaços de ~100 ms)
-// e alimenta um MediaSource, mantendo o vídeo colado no ao vivo.
+// e alimenta um MediaSource, mantendo o vídeo colado no ao vivo. No iPhone (iOS 17.1+), que não
+// tem MediaSource, usa o ManagedMediaSource, que funciona igual.
+
+declare global {
+    interface Window {
+        ManagedMediaSource?: typeof MediaSource;
+    }
+    interface HTMLVideoElement {
+        disableRemotePlayback: boolean;
+    }
+}
+
+/** MediaSource disponível neste navegador (o comum ou o do iPhone). */
+const Source: typeof MediaSource | undefined = typeof MediaSource !== "undefined" ? MediaSource : window.ManagedMediaSource;
 
 type PlayerEvents = {
     /** Primeiro pedaço tocável chegou (hora de dar play). */
@@ -19,7 +32,7 @@ const JUMP_LAG = 2;
 const KEEP_BEHIND = 10;
 
 export class LowLatencyPlayer {
-    private mediaSource = new MediaSource();
+    private mediaSource = new Source!();
     private sourceBuffer: SourceBuffer | null = null;
     private queue: Uint8Array[] = [];
     private abort = new AbortController();
@@ -34,6 +47,8 @@ export class LowLatencyPlayer {
         private codecs: string,
         private events: PlayerEvents
     ) {
+        // O ManagedMediaSource só toca com o AirPlay desligado neste vídeo.
+        if (typeof MediaSource === "undefined") video.disableRemotePlayback = true;
         this.objectUrl = URL.createObjectURL(this.mediaSource);
         video.src = this.objectUrl;
         this.mediaSource.addEventListener("sourceopen", () => this.run(), { once: true });
@@ -41,7 +56,7 @@ export class LowLatencyPlayer {
     }
 
     static supports(codecs: string) {
-        return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(`video/mp4; codecs="${codecs}"`);
+        return !!Source && Source.isTypeSupported(`video/mp4; codecs="${codecs}"`);
     }
 
     private async run() {

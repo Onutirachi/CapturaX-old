@@ -1,6 +1,7 @@
 // Página de quem assiste: toca a transmissão do CapturaX com baixa latência (MediaSource), mostra
-// "Offline" fora do ar e entra sozinha quando a transmissão começa. Sem MediaSource (Safari no
-// iPhone), usa o HLS nativo, com mais atraso. Controles só afetam este navegador.
+// "Offline" fora do ar e entra sozinha quando a transmissão começa. No iPhone usa o
+// ManagedMediaSource (iOS 17.1+); sem nenhum dos dois, o HLS nativo, com mais atraso. Controles
+// só afetam este navegador.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { LowLatencyPlayer } from "./player";
 import { P2PPlayer } from "./p2pPlayer";
@@ -17,7 +18,21 @@ import volumeMuteUrl from "../public/assets/Dock/volume_mute.svg?url";
 import playUrl from "../public/assets/StatusBar/play.svg?url";
 import { t } from "../src/i18n";
 
-type LiveStatus = { live: boolean; session: string; codecs?: string };
+// Tela cheia com prefixo do Safari (o iPhone só tem a do vídeo).
+declare global {
+    interface Document {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => void;
+    }
+    interface HTMLElement {
+        webkitRequestFullscreen?: () => void;
+    }
+    interface HTMLVideoElement {
+        webkitEnterFullscreen?: () => void;
+    }
+}
+
+type LiveStatus ={ live: boolean; session: string; codecs?: string };
 const OFFLINE: LiveStatus = { live: false, session: "" };
 
 const STATUS_MS = 2000;
@@ -154,9 +169,25 @@ export default function Viewer() {
     useEffect(() => save("ambientLight", ambient), [ambient]);
 
     useEffect(() => {
-        const sync = () => setFull(!!document.fullscreenElement);
+        const sync = () => setFull(!!(document.fullscreenElement || document.webkitFullscreenElement));
         document.addEventListener("fullscreenchange", sync);
-        return () => document.removeEventListener("fullscreenchange", sync);
+        document.addEventListener("webkitfullscreenchange", sync);
+        // iPhone: só o próprio vídeo entra em tela cheia (player do iOS).
+        const video = videoRef.current;
+        const begin = () => setFull(true);
+        const end = () => {
+            setFull(false);
+            // O iOS às vezes pausa o vídeo ao sair da tela cheia.
+            video?.play().catch(() => {});
+        };
+        video?.addEventListener("webkitbeginfullscreen", begin);
+        video?.addEventListener("webkitendfullscreen", end);
+        return () => {
+            document.removeEventListener("fullscreenchange", sync);
+            document.removeEventListener("webkitfullscreenchange", sync);
+            video?.removeEventListener("webkitbeginfullscreen", begin);
+            video?.removeEventListener("webkitendfullscreen", end);
+        };
     }, []);
 
     // Controles somem com o mouse parado.
@@ -176,7 +207,20 @@ export default function Viewer() {
         };
     }, []);
 
-    const toggleFullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+    const toggleFullscreen = () => {
+        const root = document.documentElement;
+        const video = videoRef.current;
+        try {
+            if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+            else if (document.webkitFullscreenElement) document.webkitExitFullscreen?.();
+            else if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+            else if (root.webkitRequestFullscreen) root.webkitRequestFullscreen();
+            // iPhone: o Safari não deixa a página em tela cheia, só o vídeo.
+            else if (video?.webkitEnterFullscreen) video.webkitEnterFullscreen();
+        } catch {
+            // navegador sem tela cheia
+        }
+    };
     const unmute = () => {
         setNeedsClick(false);
         setMuted(false);
