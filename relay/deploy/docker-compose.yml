@@ -71,7 +71,7 @@ services:
       - --realm=capturax
       - --fingerprint
       - --no-tls
-      - --no-dtls
+      - --no-tcp-relay
       - --no-multicast-peers
       - --user-quota=12
       - --total-quota=100
