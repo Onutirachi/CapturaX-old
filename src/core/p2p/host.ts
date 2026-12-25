@@ -2,6 +2,7 @@
 // cria uma conexão WebRTC e manda o vídeo e o áudio direto para ela (o seu upload é dividido entre
 // os espectadores; nada passa pela VPS).
 import { ICE_SERVERS, signalUrl, type SignalData } from "./common";
+import { watchQuality } from "./recovery";
 
 export type P2PQuality = {
     /** Tamanho que sai (a fonte é reduzida se for maior). */
@@ -42,6 +43,7 @@ function withBitrateHints(sdp: string, bitrate: number) {
 export class P2PHost {
     private ws: WebSocket | null = null;
     private peers = new Map<number, RTCPeerConnection>();
+    private watchers = new Map<number, () => void>();
     private closed = false;
     private retry = 0;
 
@@ -142,9 +144,22 @@ export class P2PHost {
         pc.onconnectionstatechange = () => {
             if (pc.connectionState === "failed" || pc.connectionState === "closed") this.removePeer(peer);
         };
+        this.watchers.set(peer, watchQuality(pc, this.quality.bitrate, (bps) => this.restartEstimate(pc, bps)));
         const offer = await pc.createOffer();
         await pc.setLocalDescription({ type: "offer", sdp: withBitrateHints(offer.sdp ?? "", this.quality.bitrate) });
         this.send({ type: "signal", peer, data: { sdp: pc.localDescription!.toJSON() } });
+    }
+
+    /**
+     * Faz o WebRTC recomeçar a estimativa da rede em `bps`: reaplica só deste lado a mesma oferta e
+     * a mesma resposta, com outro `x-google-start-bitrate`. Quem assiste não participa.
+     */
+    private async restartEstimate(pc: RTCPeerConnection, bps: number) {
+        const answer = pc.remoteDescription;
+        if (!answer || pc.signalingState !== "stable") return;
+        const sdp = answer.sdp.replace(/x-google-start-bitrate=\d+/g, `x-google-start-bitrate=${Math.round(bps / 1000)}`);
+        await pc.setLocalDescription(await pc.createOffer());
+        await pc.setRemoteDescription({ type: "answer", sdp });
     }
 
     private async signal(peer: number, data: SignalData) {
@@ -158,12 +173,19 @@ export class P2PHost {
         const pc = this.peers.get(peer);
         if (!pc) return;
         this.peers.delete(peer);
+        this.unwatch(peer);
         pc.close();
         this.events.onViewers(this.peers.size);
     }
 
+    private unwatch(peer: number) {
+        this.watchers.get(peer)?.();
+        this.watchers.delete(peer);
+    }
+
     stop() {
         this.closed = true;
+        for (const peer of [...this.watchers.keys()]) this.unwatch(peer);
         this.ws?.close();
         this.ws = null;
         for (const pc of this.peers.values()) pc.close();
