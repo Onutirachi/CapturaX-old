@@ -2,7 +2,7 @@
 //!
 //! Só apresenta os dois lados: quem transmite (o app, "host") e quem assiste (o navegador,
 //! "viewer") trocam por aqui ofertas/respostas SDP e candidatos ICE, alguns KB por pessoa. O vídeo
-//! vai direto entre eles (P2P); nada de mídia passa por este servidor.
+//! vai direto entre eles (P2P) ou, se não der, pelo TURN (`turn.rs`); nada de mídia passa por aqui.
 //!
 //! - Host: `GET /signal?role=host&key=<segredo>&pass=<senha>&nick=<apelido>`. A senha é a de uso
 //!   ou a de admin do servidor (`passwords.rs`): só transmite por aqui quem o dono deixou. A sala é
@@ -15,7 +15,7 @@
 //! - para o host: `ready {room, role}`, `unauthorized`, `name_taken`, `name_invalid`, `join {peer}`,
 //!   `leave {peer}`, `signal {peer, data}`
 //! - do host: `signal {peer, data}`, `kick {peer}`
-//! - para o viewer: `waiting`, `live`, `ended`, `signal {data}`, `kicked`
+//! - para o viewer: `waiting`, `live {turn?}` (`turn` é um RTCIceServer temporário), `ended`, `signal {data}`, `kicked`
 //! - do viewer: `signal {data}`
 //!
 //! API (JSON, para o CapturaX): `POST /api/role {password}` → `{role: "admin"|"usage"|null}`;
@@ -27,6 +27,7 @@
 
 mod names;
 mod passwords;
+mod turn;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -48,6 +49,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, watch};
 use tower_http::services::{ServeDir, ServeFile};
+use turn::Turn;
 
 /// Mensagem maior que isso é recusada (um SDP tem poucos KB).
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -77,6 +79,7 @@ struct Hub {
     next_id: AtomicU64,
     passwords: Passwords,
     names: Names,
+    turn: Option<Turn>,
     /// Muda quando a senha de uso muda: quem transmite com ela é desconectado.
     usage_generation: watch::Sender<u64>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
@@ -96,6 +99,11 @@ impl Hub {
             *entry = (Instant::now(), 0);
         }
         entry.1 += 1;
+    }
+
+    /// Aviso de "no ar" para um espectador, com o acesso dele ao TURN (se houver).
+    fn live(&self, peer: u64) -> Utf8Bytes {
+        text(json!({ "type": "live", "turn": self.turn.as_ref().map(|turn| turn.ice_server(peer)) }))
     }
 
     /// Confere a senha fora do executor (o hash é propositalmente lento).
@@ -259,7 +267,7 @@ async fn host(socket: WebSocket, hub: Arc<Hub>, room: Result<String, ClaimError>
     };
     let _ = outbox.try_send(text(json!({ "type": "ready", "room": room, "role": role.name() })));
     for (peer, viewer) in waiting {
-        let _ = viewer.try_send(text(json!({ "type": "live" })));
+        let _ = viewer.try_send(hub.live(peer));
         let _ = outbox.try_send(text(json!({ "type": "join", "peer": peer })));
     }
 
@@ -340,7 +348,7 @@ async fn viewer(socket: WebSocket, hub: Arc<Hub>, room: String, _slot: IpSlot) {
     };
     match host {
         Some(host) => {
-            let _ = outbox.try_send(text(json!({ "type": "live" })));
+            let _ = outbox.try_send(hub.live(id));
             let _ = host.try_send(text(json!({ "type": "join", "peer": id })));
         }
         None => {
@@ -509,6 +517,7 @@ async fn main() {
         per_ip: Mutex::default(),
         next_id: AtomicU64::default(),
         names: Names::new(&data_dir),
+        turn: Turn::from_env(),
         passwords,
         usage_generation: watch::channel(0).0,
         failures: Mutex::default(),

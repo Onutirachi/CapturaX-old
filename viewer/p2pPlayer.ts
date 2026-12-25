@@ -3,7 +3,7 @@
 // começou (ou acabou), espera conectado e entra sozinho quando ela voltar.
 import { ICE_SERVERS, signalUrl, type SignalData } from "../src/core/p2p/common";
 
-type ViewerMessage = { type: "waiting" | "live" | "ended" | "full" | "kicked" } | { type: "signal"; data: SignalData };
+type ViewerMessage = { type: "waiting" | "ended" | "full" | "kicked" } | { type: "live"; turn?: RTCIceServer | null } | { type: "signal"; data: SignalData };
 
 type Events = {
     /** Está ao vivo e o vídeo começou a chegar (hora de dar play). */
@@ -27,6 +27,8 @@ export class P2PPlayer {
     private ws: WebSocket | null = null;
     private pc: RTCPeerConnection | null = null;
     private closed = false;
+    /** Retransmissão pela VPS, usada só se a conexão direta falhar (ex.: CGNAT). */
+    private turn: RTCIceServer | null = null;
 
     constructor(
         private server: string,
@@ -61,6 +63,9 @@ export class P2PPlayer {
 
     private handle(message: ViewerMessage) {
         switch (message.type) {
+            case "live":
+                this.turn = message.turn ?? null;
+                break;
             case "waiting":
             case "ended":
                 this.closePeer();
@@ -83,7 +88,7 @@ export class P2PPlayer {
         if (data.sdp?.type === "offer") {
             // Oferta nova (início ou transmissão reiniciada): conexão nova.
             this.closePeer();
-            const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+            const pc = new RTCPeerConnection({ iceServers: this.turn ? [...ICE_SERVERS, this.turn] : ICE_SERVERS });
             this.pc = pc;
             const stream = new MediaStream();
             pc.ontrack = (event) => {

@@ -19,6 +19,9 @@ services:
     environment:
       # Opcional: senha de admin inicial (senão, uma aleatória aparece no log na primeira vez).
       CAPTURAX_ADMIN_PASSWORD: ${CAPTURAX_ADMIN_PASSWORD:-}
+      # Opcional: TURN (ver o serviço turn).
+      CAPTURAX_TURN_HOST: ${TURN_PUBLIC_IP:-}
+      CAPTURAX_TURN_SECRET: ${TURN_SECRET:-}
     volumes:
       - data:/data
     networks:
@@ -45,6 +48,48 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 32m
+
+  # Retransmite o vídeo quando a conexão direta falha, ex.: CGNAT (opcional: --profile turn).
+  # Só a porta 3478 (UDP e TCP) precisa estar liberada: as 49160-49359 falam primeiro com quem
+  # transmite, então o firewall já deixa a resposta entrar.
+  turn:
+    image: coturn/coturn:latest
+    profiles: [turn]
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --listening-ip=${TURN_PRIVATE_IP:-}
+      - --relay-ip=${TURN_PRIVATE_IP:-}
+      - --external-ip=${TURN_PUBLIC_IP:-}/${TURN_PRIVATE_IP:-}
+      - --min-port=49160
+      - --max-port=49359
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:-}
+      - --realm=capturax
+      - --fingerprint
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      - --user-quota=12
+      - --total-quota=100
+      - --max-bps=4000000
+      # Nunca alcançar a própria máquina, os outros contêineres nem a rede interna.
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=${TURN_PUBLIC_IP:-}
+    read_only: true
+    tmpfs: [/var/lib/coturn, /var/tmp, /tmp, /var/run]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
 
 volumes:
   data:

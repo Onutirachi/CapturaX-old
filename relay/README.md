@@ -72,5 +72,6 @@ sudo docker run --rm -v capturax_data:/data -v "$PWD":/backup alpine tar xzf /ba
 - Os dois trocam por aqui as informações de conexão (alguns KB) e depois o vídeo vai direto entre eles.
 - A sala é derivada de um segredo do app (`sha256`), então quem só tem o link não consegue se
   passar por quem transmite.
-- **Limitação:** não há servidor de retransmissão (TURN). Em redes muito restritivas dos dois lados
-  (algumas operadoras de celular), a conexão pode não fechar.
+- **CGNAT e redes restritivas:** sem TURN, a conexão pode não fechar. Preencha `TURN_*` no `.env`,
+  libere a porta 3478 (UDP e TCP) e suba com `--profile turn`. O vídeo passa pela VPS só para quem
+  não consegue conectar direto (uns 4,5 GB por hora cada, a 10 Mbps).
