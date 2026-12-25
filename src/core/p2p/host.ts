@@ -40,6 +40,22 @@ function withBitrateHints(sdp: string, bitrate: number) {
     );
 }
 
+/**
+ * Nunca reduzir a resolução: o WebRTC a baixava sozinho com a rede boa (medido numa live: 1080p →
+ * 540p sem perda nenhuma), não voltava, e o texto da tela ficava ilegível. Se faltar rede ou
+ * processador, ele descarta quadros. Navegador sem o modo novo: mantém a resolução e baixa o FPS.
+ */
+async function keepResolution(sender: RTCRtpSender) {
+    for (const degradationPreference of ["maintain-framerate-and-resolution", "maintain-resolution"]) {
+        try {
+            await sender.setParameters({ ...sender.getParameters(), degradationPreference } as RTCRtpSendParameters);
+            return;
+        } catch (error) {
+            console.warn("degradationPreference not accepted", degradationPreference, error);
+        }
+    }
+}
+
 export class P2PHost {
     private ws: WebSocket | null = null;
     private peers = new Map<number, RTCPeerConnection>();
@@ -133,9 +149,7 @@ export class P2PHost {
         const codecs = RTCRtpSender.getCapabilities("video")?.codecs ?? [];
         const h264 = codecs.filter((c) => c.mimeType.toLowerCase() === "video/h264");
         if (h264.length) video.setCodecPreferences([...h264, ...codecs.filter((c) => c.mimeType.toLowerCase() !== "video/h264")]);
-        // Jogo: perder resolução antes de perder fluidez quando a rede apertar.
-        const parameters = video.sender.getParameters();
-        video.sender.setParameters({ ...parameters, degradationPreference: "maintain-framerate" } as RTCRtpSendParameters).catch(() => {});
+        await keepResolution(video.sender);
         if (this.audio) pc.addTransceiver(this.audio, { direction: "sendonly", streams: [new MediaStream([this.audio])] });
 
         pc.onicecandidate = (event) => {
